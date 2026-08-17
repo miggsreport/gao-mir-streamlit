@@ -186,6 +186,10 @@ function clearAutoSave() {
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
+# Bundled default Month in Review doc. Replace this file each month, or
+# just override via the sidebar uploader - upload always wins.
+DEFAULT_MIR_PATH = os.path.join(os.path.dirname(__file__), "default_mir.docx")
+
 ALL_TOPICS = [
     "Agriculture and Food",
     "Auditing & Financial Mgmt",
@@ -264,6 +268,8 @@ if 'current_index' not in st.session_state:
     st.session_state.current_index = 0
 if 'loaded_file' not in st.session_state:
     st.session_state.loaded_file = None
+if 'default_load_attempted' not in st.session_state:
+    st.session_state.default_load_attempted = False
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -372,6 +378,44 @@ def parse_markdown(content):
     publications = [pubs_dict[gao] for gao in sorted(pubs_dict.keys())]
     return publications
 
+def convert_to_markdown(file_bytes, filename):
+    """Convert an uploaded/default file's raw bytes to markdown text.
+    Handles .docx (via pandoc) and .md (plain decode). Shared by the
+    upload handler and the default-document auto-load."""
+    if filename.endswith('.docx'):
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.docx') as tmp_docx:
+            tmp_docx.write(file_bytes)
+            tmp_docx_path = tmp_docx.name
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.md') as tmp_md:
+            tmp_md_path = tmp_md.name
+
+        try:
+            subprocess.run([
+                'pandoc',
+                '--track-changes=all',
+                tmp_docx_path,
+                '-o', tmp_md_path
+            ], check=True, capture_output=True)
+
+            with open(tmp_md_path, 'r', encoding='utf-8') as f:
+                markdown_content = f.read()
+
+            os.unlink(tmp_docx_path)
+            os.unlink(tmp_md_path)
+            return markdown_content
+
+        except subprocess.CalledProcessError as e:
+            st.error(f"Error converting document: {e.stderr.decode()}")
+            st.stop()
+        except FileNotFoundError:
+            st.error("Pandoc not found.")
+            st.info("For Streamlit Cloud: Ensure packages.txt contains 'pandoc'")
+            st.stop()
+    else:
+        return file_bytes.decode('utf-8')
+
+
 def create_markdown_output(publications, all_topics):
     """Create markdown document from reviewed publications."""
     md_lines = []
@@ -456,47 +500,39 @@ with st.sidebar:
 # FILE PROCESSING
 # =============================================================================
 if uploaded_file and (not st.session_state.loaded_file or st.session_state.loaded_file != uploaded_file.name):
+    # A file was uploaded (or a new one replaced the current one) - this
+    # always wins over the bundled default.
     with st.spinner("Processing document..."):
-        markdown_content = None
-        
-        if uploaded_file.name.endswith('.docx'):
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.docx') as tmp_docx:
-                tmp_docx.write(uploaded_file.read())
-                tmp_docx_path = tmp_docx.name
-            
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.md') as tmp_md:
-                tmp_md_path = tmp_md.name
-            
-            try:
-                subprocess.run([
-                    'pandoc',
-                    '--track-changes=all',
-                    tmp_docx_path,
-                    '-o', tmp_md_path
-                ], check=True, capture_output=True)
-                
-                with open(tmp_md_path, 'r', encoding='utf-8') as f:
-                    markdown_content = f.read()
-                
-                os.unlink(tmp_docx_path)
-                os.unlink(tmp_md_path)
-                
-            except subprocess.CalledProcessError as e:
-                st.error(f"Error converting document: {e.stderr.decode()}")
-                st.stop()
-            except FileNotFoundError:
-                st.error("Pandoc not found.")
-                st.info("For Streamlit Cloud: Ensure packages.txt contains 'pandoc'")
-                st.stop()
-        else:
-            markdown_content = uploaded_file.read().decode('utf-8')
-        
+        markdown_content = convert_to_markdown(uploaded_file.read(), uploaded_file.name)
+
         if markdown_content:
             pubs = parse_markdown(markdown_content)
             st.session_state.publications = pubs
             st.session_state.current_index = 0
             st.session_state.loaded_file = uploaded_file.name
             st.rerun()
+
+elif (uploaded_file is None
+      and st.session_state.publications is None
+      and not st.session_state.default_load_attempted):
+    # Nothing uploaded yet this session and nothing loaded - try the
+    # bundled default once. Runs at most once per session so it doesn't
+    # re-fire on every rerun/interaction.
+    st.session_state.default_load_attempted = True
+
+    if os.path.exists(DEFAULT_MIR_PATH):
+        with st.spinner("Loading default Month in Review..."):
+            with open(DEFAULT_MIR_PATH, 'rb') as f:
+                file_bytes = f.read()
+            default_name = os.path.basename(DEFAULT_MIR_PATH)
+            markdown_content = convert_to_markdown(file_bytes, default_name)
+
+            if markdown_content:
+                pubs = parse_markdown(markdown_content)
+                st.session_state.publications = pubs
+                st.session_state.current_index = 0
+                st.session_state.loaded_file = f"{default_name} (default)"
+                st.rerun()
 
 # =============================================================================
 # HEADER
