@@ -192,16 +192,17 @@ DEFAULT_MIR_PATH = os.path.join(os.path.dirname(__file__), "default_mir.docx")
 
 ALL_TOPICS = [
     "Agriculture and Food",
-    "Auditing and Financial Management",
-    "Budget and Spending",
-    "Business Regulation and Consumer Protection",
+    "Auditing & Financial Mgmt",
+    "Budget & Spending",
+    "Business Regulation & Consumer Protection",
+    "CORONAVIRUS OVERSIGHT",
     "Economic Development",
     "Education",
     "Employment",
     "Energy",
     "Equal Opportunity",
-    "Financial Markets and Institutions",
-    "GAO Mission and Operations",
+    "Financial Markets & Institutions",
+    "GAO Mission & Operations",
     "Government Operations",
     "Health Care",
     "Homeland Security",
@@ -211,30 +212,31 @@ ALL_TOPICS = [
     "Information Security",
     "Information Technology",
     "International Affairs",
-    "Justice and Law Enforcement",
+    "Justice & Law Enforcement",
     "National Defense",
-    "Natural Resources and Environment",
+    "Natural Resources & Environment",
     "Retirement Security",
-    "Science and Technology",
+    "Science & Technology",
     "Space",
-    "Tax Policy and Administration",
+    "Tax Policy & Administration",
+    "Technology Assessment Products",
     "Telecommunications",
     "Transportation",
     "Veterans",
-    "Worker and Family Assistance"
+    "Worker & Family Assistance"
 ]
 
 TOPIC_MAP = {
     "AGRICULTURE AND FOOD": "Agriculture and Food",
-    "AUDITING AND FINANCIAL MANAGEMENT": "Auditing and Financial Management",
-    "BUDGET AND SPENDING": "Budget and Spending",
-    "BUSINESS REGULATION AND CONSUMER PROTECTION": "Business Regulation and Consumer Protection",
+    "AUDITING AND FINANCIAL MANAGEMENT": "Auditing & Financial Mgmt",
+    "BUDGET AND SPENDING": "Budget & Spending",
+    "BUSINESS REGULATION AND CONSUMER PROTECTION": "Business Regulation & Consumer Protection",
     "ECONOMIC DEVELOPMENT": "Economic Development",
     "EDUCATION": "Education",
     "EMPLOYMENT": "Employment",
     "ENERGY": "Energy",
     "EQUAL OPPORTUNITY": "Equal Opportunity",
-    "FINANCIAL MARKETS AND INSTITUTIONS": "Financial Markets and Institutions",
+    "FINANCIAL MARKETS AND INSTITUTIONS": "Financial Markets & Institutions",
     "GOVERNMENT OPERATIONS": "Government Operations",
     "HEALTH CARE": "Health Care",
     "HOMELAND SECURITY": "Homeland Security",
@@ -244,17 +246,17 @@ TOPIC_MAP = {
     "INFORMATION SECURITY": "Information Security",
     "INFORMATION TECHNOLOGY": "Information Technology",
     "INTERNATIONAL AFFAIRS": "International Affairs",
-    "JUSTICE AND LAW ENFORCEMENT": "Justice and Law Enforcement",
+    "JUSTICE AND LAW ENFORCEMENT": "Justice & Law Enforcement",
     "NATIONAL DEFENSE": "National Defense",
-    "NATURAL RESOURCES AND ENVIRONMENT": "Natural Resources and Environment",
+    "NATURAL RESOURCES AND ENVIRONMENT": "Natural Resources & Environment",
     "RETIREMENT SECURITY": "Retirement Security",
-    "SCIENCE AND TECHNOLOGY": "Science and Technology",
+    "SCIENCE AND TECHNOLOGY": "Science & Technology",
     "SPACE": "Space",
-    "TAX POLICY AND ADMINISTRATION": "Tax Policy and Administration",
+    "TAX POLICY AND ADMINISTRATION": "Tax Policy & Administration",
     "TELECOMMUNICATIONS": "Telecommunications",
     "TRANSPORTATION": "Transportation",
     "VETERANS": "Veterans",
-    "WORKER AND FAMILY ASSISTANCE": "Worker and Family Assistance"
+    "WORKER AND FAMILY ASSISTANCE": "Worker & Family Assistance"
 }
 
 # =============================================================================
@@ -656,19 +658,13 @@ else:
     
     current_assigned = pub.get('assigned_topics', pub['current_topics'])
     
-    # ---- SANITIZE DEFAULT TOPICS BEFORE MULTISELECT ----
-    current_assigned = pub.get('assigned_topics', pub['current_topics'])
-
-    # Ensure only valid topics appear as defaults
-    valid_assigned = [t for t in current_assigned if t in ALL_TOPICS]
-
     selected_topics = st.multiselect(
         "Select all applicable topics",
         options=ALL_TOPICS,
-        default=valid_assigned,
+        default=current_assigned,
         label_visibility="collapsed"
     )
- 
+    
     notes = st.text_area(
         "Notes (optional)",
         value=pub.get('notes', ''),
