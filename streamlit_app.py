@@ -195,7 +195,6 @@ ALL_TOPICS = [
     "Auditing & Financial Mgmt",
     "Budget & Spending",
     "Business Regulation & Consumer Protection",
-    "CORONAVIRUS OVERSIGHT",
     "Economic Development",
     "Education",
     "Employment",
