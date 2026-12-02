@@ -190,6 +190,7 @@ function clearAutoSave() {
 # just override via the sidebar uploader - upload always wins.
 DEFAULT_MIR_PATH = os.path.join(os.path.dirname(__file__), "default_mir.docx")
 
+# 31 topics per SOP 2026-07-14
 ALL_TOPICS = [
     "Agriculture and Food",
     "Auditing & Financial Mgmt",
@@ -218,7 +219,6 @@ ALL_TOPICS = [
     "Science & Technology",
     "Space",
     "Tax Policy & Administration",
-    "Technology Assessment Products",
     "Telecommunications",
     "Transportation",
     "Veterans",
