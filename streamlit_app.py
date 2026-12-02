@@ -152,6 +152,81 @@ st.markdown("""
     [data-testid="stSidebar"] .stDownloadButton button svg {
         display: none !important;
     }
+
+    /* Pill-based topic selector */
+    .pill-area {
+        min-height: 44px;
+        padding: 10px;
+        background: #fafafa;
+        border: 2px dashed #ccc;
+        border-radius: 6px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 8px;
+    }
+    .pill-hint {
+        color: #999;
+        font-size: 13px;
+        font-style: italic;
+    }
+
+    /* Pills */
+    .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 10px;
+        border-radius: 15px;
+        font-size: 13px;
+    }
+    .pill.unchanged {
+        background: #e3f2fd;
+        color: #1565c0;
+        border: 1px solid #1976d2;
+    }
+    .pill.added {
+        background: #c8e6c9;
+        color: #2e7d32;
+        border: 1px solid #4CAF50;
+        font-weight: bold;
+    }
+    .pill.removed {
+        background: #eeeeee;
+        color: #757575;
+        border: 1px solid #9e9e9e;
+        text-decoration: line-through;
+    }
+
+    /* Legend */
+    .legend {
+        display: flex;
+        gap: 15px;
+        margin-top: 4px;
+        margin-bottom: 12px;
+        font-size: 11px;
+        color: #666;
+    }
+    .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+    .legend-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: inline-block;
+    }
+    .legend-dot.unchanged {
+        background: #1976d2;
+    }
+    .legend-dot.added {
+        background: #4CAF50;
+    }
+    .legend-dot.removed {
+        background: #9e9e9e;
+    }
 </style>
 
 <script>
