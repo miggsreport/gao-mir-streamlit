@@ -624,6 +624,8 @@ if 'current_index' not in st.session_state:
     st.session_state.current_index = 0
 if 'loaded_file' not in st.session_state:
     st.session_state.loaded_file = None
+if 'restore_message' not in st.session_state:
+    st.session_state.restore_message = None
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -801,61 +803,288 @@ def create_markdown_output(publications, all_topics):
     return '\n'.join(md_lines)
 
 # =============================================================================
+# PROGRESS FILES (.csv / .xlsx) - save and restore
+# Excel files are written and read with the standard library only, so the
+# app does not need an extra Excel package on Streamlit Cloud.
+# =============================================================================
+import zipfile
+import datetime
+from xml.sax.saxutils import escape as _xml_escape
+import xml.etree.ElementTree as _ET
+
+PROGRESS_COLUMNS = ['gao_number', 'title', 'date', 'original_topics',
+                    'assigned_topics', 'notes', 'reviewed']
+
+
+def progress_dataframe(publications, current_index, all_reviewed=False):
+    """Table of the current work. 'reviewed' marks publications already passed."""
+    rows = []
+    for i, pub in enumerate(publications):
+        rows.append({
+            'gao_number': pub['gao_number'],
+            'title': pub['title'],
+            'date': pub['date'],
+            'original_topics': ' | '.join(pub['current_topics']),
+            'assigned_topics': ' | '.join(pub.get('assigned_topics', pub['current_topics'])),
+            'notes': pub.get('notes', ''),
+            'reviewed': 'Y' if (all_reviewed or i < current_index) else '',
+        })
+    return pd.DataFrame(rows, columns=PROGRESS_COLUMNS)
+
+
+def _col_letter(n):
+    s = ''
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def dataframe_to_xlsx(df):
+    """Write a DataFrame to .xlsx bytes (one sheet, all cells as text)."""
+    def cell(ref, value):
+        text = '' if value is None or (isinstance(value, float) and pd.isna(value)) else str(value)
+        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+        return (f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">'
+                f'{_xml_escape(text)}</t></is></c>')
+
+    rows_xml = []
+    header = ''.join(cell(f'{_col_letter(j)}1', c) for j, c in enumerate(df.columns))
+    rows_xml.append(f'<row r="1">{header}</row>')
+    for i, row in enumerate(df.itertuples(index=False), start=2):
+        cells = ''.join(cell(f'{_col_letter(j)}{i}', v) for j, v in enumerate(row))
+        rows_xml.append(f'<row r="{i}">{cells}</row>')
+
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+             '<sheetData>' + ''.join(rows_xml) + '</sheetData></worksheet>')
+    files = {
+        '[Content_Types].xml': (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            '</Types>'),
+        '_rels/.rels': (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>'),
+        'xl/workbook.xml': (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="Progress" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+        'xl/_rels/workbook.xml.rels': (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            '</Relationships>'),
+        'xl/styles.xml': (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+            '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            '</styleSheet>'),
+        'xl/worksheets/sheet1.xml': sheet,
+    }
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, content in files.items():
+            z.writestr(name, content)
+    return buf.getvalue()
+
+
+def xlsx_to_dataframe(file_bytes):
+    """Read the first sheet of an .xlsx file into a DataFrame of text values.
+    Numbers in the 'date' column (Excel often turns "January 28" into a date)
+    are converted back to "Month day"."""
+    ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    rel_ns = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
+    with zipfile.ZipFile(BytesIO(file_bytes)) as z:
+        names = set(z.namelist())
+        shared = []
+        if 'xl/sharedStrings.xml' in names:
+            root = _ET.fromstring(z.read('xl/sharedStrings.xml'))
+            for si in root.findall('m:si', ns):
+                shared.append(''.join(t.text or '' for t in si.iter('{%s}t' % ns['m'])))
+        # first sheet listed in the workbook
+        sheet_path = 'xl/worksheets/sheet1.xml'
+        try:
+            wb = _ET.fromstring(z.read('xl/workbook.xml'))
+            first = wb.find('m:sheets/m:sheet', ns)
+            rels = _ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+            for rel in rels:
+                if rel.get('Id') == first.get(rel_ns):
+                    target = rel.get('Target').lstrip('/')
+                    sheet_path = target if target.startswith('xl/') else 'xl/' + target
+        except (KeyError, AttributeError, _ET.ParseError):
+            pass
+        sheet = _ET.fromstring(z.read(sheet_path))
+
+    def col_index(ref):
+        letters = re.match(r'[A-Z]+', ref).group(0)
+        n = 0
+        for ch in letters:
+            n = n * 26 + (ord(ch) - 64)
+        return n - 1
+
+    rows = []
+    for row in sheet.iter('{%s}row' % ns['m']):
+        values = {}
+        for c in row.findall('m:c', ns):
+            t = c.get('t')
+            if t == 'inlineStr':
+                val = ''.join(x.text or '' for x in c.iter('{%s}t' % ns['m']))
+            else:
+                v = c.find('m:v', ns)
+                val = v.text if v is not None and v.text is not None else ''
+                if t == 's' and val != '':
+                    val = shared[int(val)]
+            values[col_index(c.get('r'))] = val
+        if values:
+            width = max(values) + 1
+            rows.append([values.get(j, '') for j in range(width)])
+    if not rows:
+        return pd.DataFrame()
+    header = [str(h).strip() for h in rows[0]]
+    body = [r + [''] * (len(header) - len(r)) for r in rows[1:]]
+    df = pd.DataFrame([r[:len(header)] for r in body], columns=header)
+
+    if 'date' in df.columns:
+        def fix_date(v):
+            try:
+                serial = float(v)
+            except (TypeError, ValueError):
+                return v
+            d = datetime.date(1899, 12, 30) + datetime.timedelta(days=int(serial))
+            return f"{d.strftime('%B')} {d.day}"
+        df['date'] = df['date'].map(fix_date)
+    return df
+
+
+def restore_publications(df):
+    """Rebuild publications from a progress table.
+    Returns (publications, resume_index, has_reviewed_column)."""
+    def text(v):
+        return '' if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
+
+    def split_topics(v):
+        return [t.strip() for t in text(v).split('|') if t.strip()]
+
+    required = {'gao_number', 'title', 'original_topics'}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError("missing column(s): " + ", ".join(sorted(missing)))
+
+    has_reviewed = 'reviewed' in df.columns
+    has_assigned = 'assigned_topics' in df.columns
+    pubs, resume_index = [], 0
+    for i, row in enumerate(df.to_dict('records')):
+        original = split_topics(row.get('original_topics'))
+        if has_assigned:
+            assigned = split_topics(row.get('assigned_topics')) or original.copy()
+        else:
+            assigned = original + [text(row[c]) for c in df.columns
+                                   if c.startswith('additional_topic') and text(row[c])]
+        notes = text(row.get('notes'))
+        if has_reviewed:
+            if text(row.get('reviewed')).upper() == 'Y':
+                resume_index = i + 1
+        elif set(assigned) != set(original) or notes:
+            resume_index = i + 1
+        gao = text(row.get('gao_number'))
+        pubs.append({
+            'gao_number': gao,
+            'title': text(row.get('title')),
+            'date': text(row.get('date')),
+            'current_topics': original,
+            'assigned_topics': assigned,
+            'report_url': f"https://www.gao.gov/products/{gao}",
+            'notes': notes,
+        })
+    if pubs:
+        resume_index = min(resume_index, len(pubs) - 1)
+    return pubs, resume_index, has_reviewed
+
+
+# =============================================================================
 # SIDEBAR - File Upload
 # =============================================================================
+def _file_id(f):
+    """Identifier for an uploaded file, so each upload is processed only once."""
+    return getattr(f, 'file_id', None) or f"{f.name}:{f.size}"
+
+
 with st.sidebar:
     st.header("Document Management")
-    
+
     uploaded_file = st.file_uploader(
-        "Upload Month in Review", 
+        "Upload Month in Review",
         type=['docx', 'md'],
         help="Upload document (.docx or .md)",
     )
-    
+
+    restore_file = st.file_uploader(
+        "Restore Progress",
+        type=['csv', 'xlsx'],
+        help="Upload a progress file you downloaded earlier (.csv or .xlsx) to continue where you left off",
+        key="restore_file",
+    )
+
     if st.session_state.publications:
         st.markdown("---")
-        
+
         # Combined section header - use custom styled div instead of st.success
         st.markdown(
             '<div class="custom-status-box">Document Loaded</div>',
             unsafe_allow_html=True
         )
         st.markdown("**Backup Options**")
-        st.caption("✓ Auto-saved to browser after each publication")
-        
+        st.caption("Auto-saved to browser after each publication")
+
         st.markdown(f"**File:** {st.session_state.loaded_file}")
-        
-        # Create CSV with current state
-        df_data = []
-        for pub in st.session_state.publications:
-            df_data.append({
-                'gao_number': pub['gao_number'],
-                'title': pub['title'],
-                'date': pub['date'],
-                'original_topics': ' | '.join(pub['current_topics']),
-                'assigned_topics': ' | '.join(pub.get('assigned_topics', pub['current_topics'])),
-                'notes': pub.get('notes', '')
-            })
-        
-        df = pd.DataFrame(df_data)
-        csv = df.to_csv(index=False)
-        
+
+        progress_df = progress_dataframe(st.session_state.publications,
+                                         st.session_state.current_index)
+        progress_name = (f"progress_{st.session_state.current_index + 1}"
+                         f"_of_{len(st.session_state.publications)}")
+
         st.download_button(
-            "⬇ Download Current Progress",
-            csv,
-            f"progress_{st.session_state.current_index + 1}_of_{len(st.session_state.publications)}.csv",
+            "Download Progress (.csv)",
+            progress_df.to_csv(index=False),
+            f"{progress_name}.csv",
             "text/csv",
             help="Manual backup - download work to your computer",
             use_container_width=True,
-            key="download_progress_btn"
+            key="download_progress_csv"
+        )
+        st.download_button(
+            "Download Progress (.xlsx)",
+            dataframe_to_xlsx(progress_df),
+            f"{progress_name}.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            help="Manual backup - download work to your computer",
+            use_container_width=True,
+            key="download_progress_xlsx"
         )
 
 # =============================================================================
 # FILE PROCESSING
 # =============================================================================
-if uploaded_file and (not st.session_state.loaded_file or st.session_state.loaded_file != uploaded_file.name):
-    # A file was uploaded (or a new one replaced the current one) - this
-    # always wins over the bundled default.
+# Each uploaded file is processed once (tracked by its id), so clicking around
+# afterwards does not reload it and reset your place.
+if uploaded_file and _file_id(uploaded_file) != st.session_state.get('doc_file_id'):
+    st.session_state.doc_file_id = _file_id(uploaded_file)
     with st.spinner("Processing document..."):
         markdown_content = convert_to_markdown(uploaded_file.read(), uploaded_file.name)
 
@@ -866,12 +1095,41 @@ if uploaded_file and (not st.session_state.loaded_file or st.session_state.loade
             st.session_state.loaded_file = uploaded_file.name
             st.rerun()
 
+if restore_file and _file_id(restore_file) != st.session_state.get('restore_file_id'):
+    st.session_state.restore_file_id = _file_id(restore_file)
+    try:
+        data = restore_file.getvalue()
+        if restore_file.name.lower().endswith('.xlsx'):
+            restore_df = xlsx_to_dataframe(data)
+        else:
+            restore_df = pd.read_csv(BytesIO(data), dtype=str, keep_default_na=False)
+        restored_pubs, resume_index, has_reviewed = restore_publications(restore_df)
+        if not restored_pubs:
+            raise ValueError("no publications found in the file")
+
+        st.session_state.publications = restored_pubs
+        st.session_state.current_index = resume_index
+        st.session_state.loaded_file = f"Restored from {restore_file.name}"
+
+        msg = (f"Restored {len(restored_pubs)} publications. "
+               f"Resuming at #{resume_index + 1} of {len(restored_pubs)}.")
+        if not has_reviewed:
+            msg += " (Older file format - resume point based on detected changes only.)"
+        st.session_state.restore_message = msg
+        st.rerun()
+    except Exception as e:
+        st.sidebar.error(f"Could not restore from {restore_file.name}: {e}")
+
 
 # =============================================================================
 # HEADER
 # =============================================================================
 st.markdown('<p class="header-title">Month in Review - Topic Assignment</p>', unsafe_allow_html=True)
 st.markdown("---")
+
+if st.session_state.restore_message:
+    st.success(st.session_state.restore_message)
+    st.session_state.restore_message = None
 
 # =============================================================================
 # MAIN CONTENT
@@ -886,11 +1144,13 @@ if st.session_state.publications is None:
     - Review publications one at a time
     - Assign to topic areas
     - Auto-save after each publication
-    - Download results as CSV or Markdown
+    - Download results as .csv or .xlsx
     
     **Supported formats**: .docx, .md
     
     **To begin**: Open the sidebar and upload your document.
+    
+    **To continue earlier work**: Upload a saved progress file (.csv or .xlsx) under Restore Progress.
     """)
 
 elif st.session_state.current_index >= len(st.session_state.publications):
@@ -898,31 +1158,29 @@ elif st.session_state.current_index >= len(st.session_state.publications):
     
     st.markdown('<p class="section-header">Download Results</p>', unsafe_allow_html=True)
     
-    df_data = []
-    for pub in st.session_state.publications:
-        df_data.append({
-            'gao_number': pub['gao_number'],
-            'title': pub['title'],
-            'date': pub['date'],
-            'original_topics': ' | '.join(pub['current_topics']),
-            'assigned_topics': ' | '.join(pub.get('assigned_topics', pub['current_topics'])),
-            'notes': pub.get('notes', '')
-        })
-    
-    df = pd.DataFrame(df_data)
-    
-    col1, col2, col3 = st.columns(3)
-    
+    df = progress_dataframe(st.session_state.publications,
+                            st.session_state.current_index, all_reviewed=True)
+
+    col1, col1b, col2, col3 = st.columns(4)
+
     with col1:
-        csv = df.to_csv(index=False)
         st.download_button(
-            "Download CSV",
-            csv,
+            "Download .csv",
+            df.to_csv(index=False),
             "publications_reviewed.csv",
             "text/csv",
             use_container_width=True
         )
-    
+
+    with col1b:
+        st.download_button(
+            "Download .xlsx",
+            dataframe_to_xlsx(df),
+            "publications_reviewed.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True
+        )
+
     with col2:
         md_output = create_markdown_output(st.session_state.publications, ALL_TOPICS)
         st.download_button(
@@ -938,6 +1196,8 @@ elif st.session_state.current_index >= len(st.session_state.publications):
             st.session_state.publications = None
             st.session_state.current_index = 0
             st.session_state.loaded_file = None
+            st.session_state.doc_file_id = None
+            st.session_state.restore_file_id = None
             st.rerun()
     
     with st.expander("📊 View Changes"):
