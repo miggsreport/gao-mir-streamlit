@@ -227,6 +227,33 @@ st.markdown("""
     .legend-dot.removed {
         background: #9e9e9e;
     }
+
+    /* Reduce whitespace */
+    .stMainBlockContainer {
+        padding-top: 1rem !important;
+    }
+    .block-container {
+        padding-top: 1rem !important;
+        padding-bottom: 1rem !important;
+    }
+    .stMarkdown p {
+        margin-bottom: 0.5rem !important;
+    }
+    .stProgress {
+        margin-bottom: 0.5rem !important;
+    }
+    hr {
+        margin-top: 0.5rem !important;
+        margin-bottom: 0.5rem !important;
+    }
+
+    /* Report iframe styling */
+    .report-frame {
+        width: 100%;
+        height: 600px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+    }
 </style>
 
 <script>
@@ -331,6 +358,41 @@ TOPIC_MAP = {
     "TRANSPORTATION": "Transportation",
     "VETERANS": "Veterans",
     "WORKER AND FAMILY ASSISTANCE": "Worker & Family Assistance"
+}
+
+# Topic definitions for hover tooltips
+TOPIC_DEFINITIONS = {
+    "Agriculture and Food": "Farm programs, food safety, nutrition assistance, rural development",
+    "Auditing & Financial Mgmt": "Financial audits, internal controls, accounting standards, improper payments",
+    "Budget & Spending": "Federal budget process, appropriations, spending trends, fiscal policy",
+    "Business Regulation & Consumer Protection": "Consumer protection, antitrust, trade practices, product safety",
+    "Economic Development": "Economic growth initiatives, regional development, trade promotion",
+    "Education": "K-12, higher education, student aid, workforce training programs",
+    "Employment": "Labor markets, unemployment, workplace regulations, job training",
+    "Energy": "Energy policy, fossil fuels, renewables, energy efficiency, utilities",
+    "Equal Opportunity": "Civil rights, discrimination, accessibility, diversity programs",
+    "Financial Markets & Institutions": "Banking, securities, insurance, financial regulation",
+    "GAO Mission & Operations": "GAO internal operations, methodology, strategic planning",
+    "Government Operations": "Federal management, procurement, grants, government efficiency",
+    "Health Care": "Medicare, Medicaid, public health, health care delivery, FDA",
+    "Homeland Security": "Border security, emergency management, counterterrorism, TSA",
+    "Housing": "Housing programs, mortgage markets, homelessness, community development",
+    "Human Capital": "Federal workforce, personnel management, training, benefits",
+    "Information Management": "Records management, data governance, privacy, FOIA",
+    "Information Security": "Cybersecurity, data protection, system vulnerabilities, risk management",
+    "Information Technology": "IT management, modernization, software development, cloud computing",
+    "International Affairs": "Foreign policy, diplomacy, international organizations, foreign aid",
+    "Justice & Law Enforcement": "DOJ, FBI, federal courts, corrections, law enforcement programs",
+    "National Defense": "DOD, military readiness, weapons systems, defense acquisition",
+    "Natural Resources & Environment": "EPA, land management, water, wildlife, environmental protection",
+    "Retirement Security": "Social Security, pensions, retirement savings, 401(k) plans",
+    "Science & Technology": "R&D, scientific agencies, technology transfer, innovation policy",
+    "Space": "NASA, space exploration, satellites, commercial space activities",
+    "Tax Policy & Administration": "IRS, tax code, tax compliance, tax expenditures",
+    "Telecommunications": "FCC, broadband, spectrum, media regulation, universal service",
+    "Transportation": "DOT, aviation, highways, transit, rail, maritime",
+    "Veterans": "VA, veterans benefits, health care, education, employment services",
+    "Worker & Family Assistance": "Social services, welfare, child care, disability programs"
 }
 
 # =============================================================================
@@ -718,16 +780,22 @@ else:
     # Progress bar (0-based is fine for the bar itself)
     progress = st.session_state.current_index / len(st.session_state.publications)
     st.progress(progress)
-    
-    st.markdown(f'<div class="pub-card">', unsafe_allow_html=True)
-    st.markdown(f'<div class="pub-title">{pub["title"]}</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="pub-meta">{pub["gao_number"]} • {pub["date"]}</div>', unsafe_allow_html=True)
-    
-    # Just the Open Report button
-    st.link_button("Open Report in Browser", pub['report_url'], use_container_width=False)
-    
-    st.markdown('</div>', unsafe_allow_html=True)
-    
+
+    # Publication title and report preview toggle
+    title_col, preview_col = st.columns([4, 1])
+    with title_col:
+        st.markdown(f'<div class="pub-title">{pub["title"]}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="pub-meta">{pub["gao_number"]} • {pub["date"]}</div>', unsafe_allow_html=True)
+    with preview_col:
+        show_preview = st.checkbox("Show Report", key=f"preview_{st.session_state.current_index}")
+
+    # Report preview iframe
+    if show_preview:
+        st.markdown(
+            f'<iframe src="{pub["report_url"]}" class="report-frame"></iframe>',
+            unsafe_allow_html=True
+        )
+
     st.markdown('<p class="section-header">Select Topics</p>', unsafe_allow_html=True)
 
     # Get original and currently assigned topics
