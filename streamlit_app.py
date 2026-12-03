@@ -229,6 +229,12 @@ st.markdown("""
         background: #9e9e9e;
     }
 
+    /* Keep the topic box (and its open list) layered above the buttons */
+    [data-testid="stElementContainer"]:has([data-testid="stBidiComponentIsolated"]) {
+        position: relative;
+        z-index: 1000;
+    }
+
     /* Reduce whitespace */
     .stMainBlockContainer {
         padding-top: 1rem !important;
