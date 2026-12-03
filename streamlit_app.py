@@ -300,10 +300,6 @@ function clearAutoSave() {
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
-# Bundled default Month in Review doc. Replace this file each month, or
-# just override via the sidebar uploader - upload always wins.
-DEFAULT_MIR_PATH = os.path.join(os.path.dirname(__file__), "default_mir.docx")
-
 # 31 topics per SOP 2026-07-14
 ALL_TOPICS = [
     "Agriculture and Food",
@@ -628,8 +624,6 @@ if 'current_index' not in st.session_state:
     st.session_state.current_index = 0
 if 'loaded_file' not in st.session_state:
     st.session_state.loaded_file = None
-if 'default_load_attempted' not in st.session_state:
-    st.session_state.default_load_attempted = False
 
 # =============================================================================
 # HELPER FUNCTIONS
@@ -872,27 +866,6 @@ if uploaded_file and (not st.session_state.loaded_file or st.session_state.loade
             st.session_state.loaded_file = uploaded_file.name
             st.rerun()
 
-elif (uploaded_file is None
-      and st.session_state.publications is None
-      and not st.session_state.default_load_attempted):
-    # Nothing uploaded yet this session and nothing loaded - try the
-    # bundled default once. Runs at most once per session so it doesn't
-    # re-fire on every rerun/interaction.
-    st.session_state.default_load_attempted = True
-
-    if os.path.exists(DEFAULT_MIR_PATH):
-        with st.spinner("Loading default Month in Review..."):
-            with open(DEFAULT_MIR_PATH, 'rb') as f:
-                file_bytes = f.read()
-            default_name = os.path.basename(DEFAULT_MIR_PATH)
-            markdown_content = convert_to_markdown(file_bytes, default_name)
-
-            if markdown_content:
-                pubs = parse_markdown(markdown_content)
-                st.session_state.publications = pubs
-                st.session_state.current_index = 0
-                st.session_state.loaded_file = f"{default_name} (default)"
-                st.rerun()
 
 # =============================================================================
 # HEADER
