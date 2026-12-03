@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import json
 import re
 import subprocess
 import tempfile
@@ -196,6 +197,13 @@ st.markdown("""
         color: #757575;
         border: 1px solid #9e9e9e;
         text-decoration: line-through;
+    }
+
+    .removed-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 4px;
     }
 
     /* Legend */
@@ -798,63 +806,44 @@ else:
 
     st.markdown('<p class="section-header">Select Topics</p>', unsafe_allow_html=True)
 
-    # Get original topics (from the parsed document)
-    original_topics = set(pub['current_topics'])
-    # Get currently assigned topics (saved state)
-    current_assigned = set(pub.get('assigned_topics', pub['current_topics']))
+    original_topics = [t for t in pub['current_topics'] if t in ALL_TOPICS]
+    current_assigned = [t for t in pub.get('assigned_topics', pub['current_topics']) if t in ALL_TOPICS]
 
-    # Topic checkboxes in 3 columns (always visible)
-    num_cols = 3
-    cols = st.columns(num_cols)
-    topics_per_col = (len(ALL_TOPICS) + num_cols - 1) // num_cols
+    selected_topics = st.multiselect(
+        "Select all applicable topics",
+        options=ALL_TOPICS,
+        default=current_assigned,
+        key=f"topics_{st.session_state.current_index}",
+        label_visibility="collapsed"
+    )
 
-    for i, topic in enumerate(ALL_TOPICS):
-        col_idx = i // topics_per_col
-        checkbox_key = f"topic_{st.session_state.current_index}_{topic}"
-        with cols[col_idx]:
-            # Use on_change callback to force rerun for live pill updates
-            st.checkbox(
-                topic,
-                value=(topic in current_assigned),
-                key=checkbox_key,
-                help=TOPIC_DEFINITIONS.get(topic, "")
-            )
+    # Color the pills in the box: original topics blue, added topics green
+    added_topics = [t for t in selected_topics if t not in original_topics]
+    removed_topics = [t for t in original_topics if t not in selected_topics]
 
-    # Build selected_topics by reading checkbox state from session_state keys
-    selected_topics = []
-    for topic in ALL_TOPICS:
-        checkbox_key = f"topic_{st.session_state.current_index}_{topic}"
-        if st.session_state.get(checkbox_key, False):
-            selected_topics.append(topic)
-    selected_set = set(selected_topics)
+    def tag_selector(topic):
+        q = json.dumps(topic)
+        return (f'[data-testid="stMultiSelect"] span[data-tag][aria-label={q}], '
+                f'[data-testid="stMultiSelect"] span[data-baseweb="tag"]:has(span[title={q}])')
 
-    # Build pills showing current state (live from checkbox values)
-    def get_topic_state(topic_name):
-        is_original = topic_name in original_topics
-        is_selected = topic_name in selected_set
-        if is_selected and not is_original:
-            return 'added'
-        if is_original and not is_selected:
-            return 'removed'
-        if is_selected and is_original:
-            return 'unchanged'
-        return 'none'
+    tag_css = (
+        '[data-testid="stMultiSelect"] span[data-tag], '
+        '[data-testid="stMultiSelect"] span[data-baseweb="tag"] '
+        '{ background: #e3f2fd !important; color: #1565c0 !important; border: 1px solid #1976d2 !important; }\n'
+    )
+    for t in added_topics:
+        tag_css += (tag_selector(t) +
+                    ' { background: #c8e6c9 !important; color: #2e7d32 !important; '
+                    'border: 1px solid #4CAF50 !important; font-weight: bold; }\n')
+    st.markdown(f'<style>{tag_css}</style>', unsafe_allow_html=True)
 
-    pill_topics = []
-    for topic in ALL_TOPICS:
-        state = get_topic_state(topic)
-        if state != 'none':
-            pill_topics.append({'name': topic, 'state': state})
-
-    if pill_topics:
-        pills_html = '<div class="pill-area">'
-        for p in pill_topics:
-            pills_html += f'<span class="pill {p["state"]}">{p["name"]}</span>'
-        pills_html += '</div>'
-    else:
-        pills_html = '<div class="pill-area"><span class="pill-hint">No topics selected</span></div>'
-
-    st.markdown(pills_html, unsafe_allow_html=True)
+    # Removed original topics, grayed out directly under the box
+    if removed_topics:
+        removed_html = '<div class="removed-row">'
+        for t in removed_topics:
+            removed_html += f'<span class="pill removed">{t}</span>'
+        removed_html += '</div>'
+        st.markdown(removed_html, unsafe_allow_html=True)
 
     # Legend
     st.markdown('''
