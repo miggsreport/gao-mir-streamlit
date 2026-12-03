@@ -235,6 +235,12 @@ st.markdown("""
         z-index: 1000;
     }
 
+    /* No fade while the page refreshes */
+    [data-stale="true"] {
+        opacity: 1 !important;
+        transition: none !important;
+    }
+
     /* Reduce whitespace */
     .stMainBlockContainer {
         padding-top: 1rem !important;
@@ -255,11 +261,10 @@ st.markdown("""
     }
 
     /* Report iframe styling */
-    .report-frame {
-        width: 100%;
-        height: 600px;
-        border: 1px solid #ddd;
-        border-radius: 8px;
+    .pub-divider {
+        border: none;
+        border-top: 1px solid #e0e0e0;
+        margin: 14px 0 14px 0;
     }
 </style>
 
@@ -532,7 +537,7 @@ export default function (component) {
     function toggle(name) {
         if (assigned.has(name)) assigned.delete(name); else assigned.add(name);
         render();
-        setStateValue('selected', allTopics.filter((t) => assigned.has(t)));
+        setStateValue('selected', { box: boxId, topics: allTopics.filter((t) => assigned.has(t)) });
     }
 
     area.onclick = () => {
@@ -560,34 +565,59 @@ _topic_box = st.components.v2.component(
 )
 
 
-def topic_box(all_topics, original, assigned, definitions, key):
-    """Render the pill box. Returns the list of currently selected topics."""
+def topic_box_selection(key, box_id):
+    """Selection stored in the topic box for this publication, or None if not changed yet."""
     state = st.session_state.get(key)
-    current = None
-    if state is not None:
-        try:
-            current = state["selected"]
-        except (KeyError, TypeError):
-            current = getattr(state, "selected", None)
+    if state is None:
+        return None
+    try:
+        value = state["selected"]
+    except (KeyError, TypeError):
+        value = getattr(state, "selected", None)
+    if isinstance(value, dict) and value.get("box") == box_id:
+        return value.get("topics")
+    return None
+
+
+def save_and_move(step):
+    """Button callback: save the current publication's topics, then move by step."""
+    idx = st.session_state.current_index
+    pubs = st.session_state.publications
+    pub = pubs[idx]
+    selection = topic_box_selection(TOPIC_BOX_KEY, f"pub_{idx}")
+    if selection is None:
+        selection = [t for t in pub.get('assigned_topics', pub['current_topics']) if t in ALL_TOPICS]
+    pub['assigned_topics'] = [t for t in ALL_TOPICS if t in set(selection)]
+    st.session_state.current_index = min(max(0, idx + step), len(pubs) - 1)
+
+
+TOPIC_BOX_KEY = "topicbox"
+
+
+def topic_box(all_topics, original, assigned, definitions, box_id):
+    """Render the pill box for one publication. Returns the selected topics.
+
+    One component instance is reused for every publication (constant key), so it is
+    not rebuilt on navigation. Its state is tagged with box_id so a selection made on
+    one publication is never applied to another.
+    """
+    current = topic_box_selection(TOPIC_BOX_KEY, box_id)
     if current is None:
         current = list(assigned)
 
-    result = _topic_box(
-        key=key,
+    _topic_box(
+        key=TOPIC_BOX_KEY,
         data={
             "topics": list(all_topics),
             "original": list(original),
             "assigned": list(current),
             "definitions": definitions,
-            "box_id": key,
+            "box_id": box_id,
         },
-        default={"selected": list(current)},
+        default={"selected": {"box": box_id, "topics": list(current)}},
         on_selected_change=lambda: None,
     )
-    selected = getattr(result, "selected", None)
-    if selected is None:
-        selected = current
-    return [t for t in all_topics if t in set(selected)]
+    return [t for t in all_topics if t in set(current)]
 
 # =============================================================================
 # SESSION STATE INITIALIZATION
@@ -975,20 +1005,16 @@ else:
     progress = st.session_state.current_index / len(st.session_state.publications)
     st.progress(progress)
 
-    # Publication title and report preview toggle
-    title_col, preview_col = st.columns([4, 1])
+    # Publication title, report number, and link to the report
+    # (gao.gov blocks embedding its pages, so the report opens in a new browser tab)
+    title_col, link_col = st.columns([2, 1], vertical_alignment="center")
     with title_col:
         st.markdown(f'<div class="pub-title">{pub["title"]}</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="pub-meta">{pub["gao_number"]} • {pub["date"]}</div>', unsafe_allow_html=True)
-    with preview_col:
-        show_preview = st.checkbox("Show Report", key=f"preview_{st.session_state.current_index}")
+        st.markdown(f'<div class="pub-meta"><strong>{pub["gao_number"]}</strong> • {pub["date"]}</div>', unsafe_allow_html=True)
+    with link_col:
+        st.link_button("Open Report in Browser", pub['report_url'], use_container_width=True)
 
-    # Report preview iframe
-    if show_preview:
-        st.markdown(
-            f'<iframe src="{pub["report_url"]}" class="report-frame"></iframe>',
-            unsafe_allow_html=True
-        )
+    st.markdown('<hr class="pub-divider">', unsafe_allow_html=True)
 
     st.markdown('<p class="section-header">Select Topics</p>', unsafe_allow_html=True)
 
@@ -1000,31 +1026,22 @@ else:
         original_topics,
         current_assigned,
         TOPIC_DEFINITIONS,
-        key=f"topicbox_{st.session_state.current_index}",
+        box_id=f"pub_{st.session_state.current_index}",
     )
 
     col1, col2, col3 = st.columns([1, 1, 1.5])
-    
+
+    # Buttons use on_click callbacks so the page renders once with the new publication
     with col1:
-        if st.button("⬅ Previous", disabled=st.session_state.current_index == 0, use_container_width=True):
-            st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            st.session_state.current_index = max(0, st.session_state.current_index - 1)
-            st.rerun()
-
+        st.button("⬅ Previous", disabled=st.session_state.current_index == 0,
+                  use_container_width=True, on_click=save_and_move, args=(-1,))
     with col2:
-        if st.button("No Changes →", use_container_width=True):
-            st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            if st.session_state.current_index < len(st.session_state.publications) - 1:
-                st.session_state.current_index += 1
-            st.rerun()
-
+        st.button("No Changes →", use_container_width=True,
+                  on_click=save_and_move, args=(1,))
     with col3:
-        if st.button("Save & Next", type="primary", use_container_width=True):
-            st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            if st.session_state.current_index < len(st.session_state.publications) - 1:
-                st.session_state.current_index += 1
-            st.rerun()
-    
+        st.button("Save & Next", type="primary", use_container_width=True,
+                  on_click=save_and_move, args=(1,))
+
     # Auto-save to browser localStorage after any button click
     import json
     publications_json = json.dumps(st.session_state.publications)
