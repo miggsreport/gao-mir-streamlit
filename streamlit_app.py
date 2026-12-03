@@ -798,24 +798,49 @@ else:
 
     st.markdown('<p class="section-header">Select Topics</p>', unsafe_allow_html=True)
 
-    # Get original and currently assigned topics
+    # Get original topics (from the parsed document)
     original_topics = set(pub['current_topics'])
-    current_assigned = pub.get('assigned_topics', pub['current_topics'])
-    assigned_set = set(current_assigned)
 
-    # Build pills HTML showing current state
+    # Initialize session state for this publication's selections if needed
+    selection_key = f"selections_{st.session_state.current_index}"
+    if selection_key not in st.session_state:
+        st.session_state[selection_key] = set(pub.get('assigned_topics', pub['current_topics']))
+
+    # Topic checkboxes in 3 columns (always visible, no expander)
+    num_cols = 3
+    cols = st.columns(num_cols)
+    topics_per_col = (len(ALL_TOPICS) + num_cols - 1) // num_cols
+
+    for i, topic in enumerate(ALL_TOPICS):
+        col_idx = i // topics_per_col
+        with cols[col_idx]:
+            is_checked = st.checkbox(
+                topic,
+                value=(topic in st.session_state[selection_key]),
+                key=f"topic_{st.session_state.current_index}_{topic}",
+                help=TOPIC_DEFINITIONS.get(topic, "")
+            )
+            # Update session state based on checkbox
+            if is_checked:
+                st.session_state[selection_key].add(topic)
+            else:
+                st.session_state[selection_key].discard(topic)
+
+    # Build selected_topics list from session state
+    selected_topics = [t for t in ALL_TOPICS if t in st.session_state[selection_key]]
+
+    # Build pills showing current state (live from checkboxes)
     def get_topic_state(topic_name):
         is_original = topic_name in original_topics
-        is_assigned = topic_name in assigned_set
-        if is_assigned and not is_original:
+        is_selected = topic_name in st.session_state[selection_key]
+        if is_selected and not is_original:
             return 'added'
-        if is_original and not is_assigned:
+        if is_original and not is_selected:
             return 'removed'
-        if is_assigned and is_original:
+        if is_selected and is_original:
             return 'unchanged'
         return 'none'
 
-    # Build pills for display (assigned + removed originals)
     pill_topics = []
     for topic in ALL_TOPICS:
         state = get_topic_state(topic)
@@ -828,7 +853,7 @@ else:
             pills_html += f'<span class="pill {p["state"]}">{p["name"]}</span>'
         pills_html += '</div>'
     else:
-        pills_html = '<div class="pill-area"><span class="pill-hint">No topics assigned - expand below to select...</span></div>'
+        pills_html = '<div class="pill-area"><span class="pill-hint">No topics selected</span></div>'
 
     st.markdown(pills_html, unsafe_allow_html=True)
 
@@ -840,27 +865,6 @@ else:
         <div class="legend-item"><div class="legend-dot removed"></div> Removed</div>
     </div>
     ''', unsafe_allow_html=True)
-
-    # Expander with full topic list (hover for definitions)
-    with st.expander("Click to edit topics", expanded=False):
-        # Create columns for topic checkboxes (3 columns)
-        num_cols = 3
-        cols = st.columns(num_cols)
-        topics_per_col = (len(ALL_TOPICS) + num_cols - 1) // num_cols
-
-        selected_topics = []
-        for i, topic in enumerate(ALL_TOPICS):
-            col_idx = i // topics_per_col
-
-            with cols[col_idx]:
-                is_checked = st.checkbox(
-                    topic,
-                    value=(topic in assigned_set),
-                    key=f"topic_{st.session_state.current_index}_{topic}",
-                    help=TOPIC_DEFINITIONS.get(topic, "")
-                )
-                if is_checked:
-                    selected_topics.append(topic)
 
     col1, col2, col3 = st.columns([1, 1, 1.5])
     
