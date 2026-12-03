@@ -420,9 +420,11 @@ _CSS = """
 .pill.removed { background: #eeeeee; color: #757575; border: 1px solid #9e9e9e; text-decoration: line-through; }
 .pill .remove-btn { margin-left: 6px; font-weight: bold; opacity: 0.6; cursor: pointer; text-decoration: none; display: inline-block; }
 .pill .remove-btn:hover { opacity: 1; }
+.box-wrap { position: relative; }
 .topic-picker {
-    display: none; margin-top: 8px; padding: 10px; background: white;
-    border: 1px solid #ddd; border-radius: 6px;
+    display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 1000;
+    max-height: 360px; overflow-y: auto; padding: 10px; background: white;
+    border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
     font-family: "Source Sans Pro", "Source Sans 3", sans-serif;
 }
 .topic-picker.show { display: block; }
@@ -445,8 +447,10 @@ _CSS = """
 """
 
 _HTML = """
-<div class="pill-area"></div>
-<div class="topic-picker"><div class="topic-list"></div></div>
+<div class="box-wrap">
+  <div class="pill-area"></div>
+  <div class="topic-picker"><div class="topic-list"></div></div>
+</div>
 <div class="legend">
   <div class="legend-item"><div class="legend-dot unchanged"></div> Original</div>
   <div class="legend-item"><div class="legend-dot added"></div> Added</div>
@@ -530,7 +534,18 @@ export default function (component) {
         render();
     };
 
+    // Close the list when clicking anywhere outside the topic box
+    const wrap = parentElement.querySelector('.box-wrap');
+    const onDocClick = (e) => {
+        if (!openState[boxId]) return;
+        if (e.composedPath().includes(wrap)) return;
+        openState[boxId] = false;
+        render();
+    };
+    document.addEventListener('click', onDocClick, true);
+
     render();
+    return () => document.removeEventListener('click', onDocClick, true);
 }
 """
 
