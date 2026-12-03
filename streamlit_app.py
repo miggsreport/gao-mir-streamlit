@@ -199,13 +199,6 @@ st.markdown("""
         text-decoration: line-through;
     }
 
-    .removed-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 4px;
-    }
-
     /* Legend */
     .legend {
         display: flex;
@@ -402,6 +395,178 @@ TOPIC_DEFINITIONS = {
     "Veterans": "VA, veterans benefits, health care, education, employment services",
     "Worker & Family Assistance": "Social services, welfare, child care, disability programs"
 }
+
+# =============================================================================
+# TOPIC PILL BOX (custom component)
+# Click the box to open/close the topic list. Blue = original, green = added,
+# gray strikethrough = removed (stays in the box).
+# =============================================================================
+_CSS = """
+.pill-area {
+    min-height: 44px; padding: 10px; background: #fafafa; border: 2px dashed #ccc;
+    border-radius: 6px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px;
+    align-items: center; box-sizing: border-box;
+    font-family: "Source Sans Pro", "Source Sans 3", sans-serif;
+}
+.pill-area:hover { border-color: #2196F3; background: #f0f7ff; }
+.pill-area.expanded { border-style: solid; border-color: #2196F3; }
+.pill-hint { color: #999; font-size: 13px; font-style: italic; }
+.pill {
+    display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 15px;
+    font-size: 13px; cursor: default;
+}
+.pill.unchanged { background: #e3f2fd; color: #1565c0; border: 1px solid #1976d2; }
+.pill.added { background: #c8e6c9; color: #2e7d32; border: 1px solid #4CAF50; font-weight: bold; }
+.pill.removed { background: #eeeeee; color: #757575; border: 1px solid #9e9e9e; text-decoration: line-through; }
+.pill .remove-btn { margin-left: 6px; font-weight: bold; opacity: 0.6; cursor: pointer; text-decoration: none; display: inline-block; }
+.pill .remove-btn:hover { opacity: 1; }
+.topic-picker {
+    display: none; margin-top: 8px; padding: 10px; background: white;
+    border: 1px solid #ddd; border-radius: 6px;
+    font-family: "Source Sans Pro", "Source Sans 3", sans-serif;
+}
+.topic-picker.show { display: block; }
+.topic-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px; }
+.topic-item {
+    padding: 6px 10px; border-radius: 4px; cursor: pointer; font-size: 13px;
+    border: 1px solid #eee; color: #31333f;
+}
+.topic-item:hover { background: #f0f7ff; }
+.topic-item.unchanged { background: #e3f2fd; border-color: #1976d2; }
+.topic-item.added { background: #c8e6c9; border-color: #4CAF50; }
+.topic-item.removed { background: #eeeeee; border-color: #9e9e9e; color: #757575; text-decoration: line-through; }
+.legend { display: flex; gap: 15px; margin-top: 6px; font-size: 11px; color: #666;
+    font-family: "Source Sans Pro", "Source Sans 3", sans-serif; }
+.legend-item { display: flex; align-items: center; gap: 4px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+.legend-dot.unchanged { background: #1976d2; }
+.legend-dot.added { background: #4CAF50; }
+.legend-dot.removed { background: #9e9e9e; }
+"""
+
+_HTML = """
+<div class="pill-area"></div>
+<div class="topic-picker"><div class="topic-list"></div></div>
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot unchanged"></div> Original</div>
+  <div class="legend-item"><div class="legend-dot added"></div> Added</div>
+  <div class="legend-item"><div class="legend-dot removed"></div> Removed</div>
+</div>
+"""
+
+_JS = """
+const openState = (window.__gaoTopicBoxOpen = window.__gaoTopicBoxOpen || {});
+
+export default function (component) {
+    const { data, parentElement, setStateValue } = component;
+    const area = parentElement.querySelector('.pill-area');
+    const picker = parentElement.querySelector('.topic-picker');
+    const list = parentElement.querySelector('.topic-list');
+
+    const allTopics = data.topics;
+    const defs = data.definitions || {};
+    const original = new Set(data.original);
+    const assigned = new Set(data.assigned);
+    const boxId = data.box_id;
+
+    function stateOf(name) {
+        const o = original.has(name), a = assigned.has(name);
+        if (a && !o) return 'added';
+        if (o && !a) return 'removed';
+        if (a && o) return 'unchanged';
+        return 'none';
+    }
+
+    function render() {
+        area.replaceChildren();
+        let count = 0;
+        for (const name of allTopics) {
+            const s = stateOf(name);
+            if (s === 'none') continue;
+            count++;
+            const pill = document.createElement('span');
+            pill.className = 'pill ' + s;
+            pill.title = defs[name] || '';
+            pill.append(document.createTextNode(name));
+            const x = document.createElement('span');
+            x.className = 'remove-btn';
+            x.textContent = '\\u00d7';
+            x.title = s === 'removed' ? 'Restore' : 'Remove';
+            x.addEventListener('click', (e) => { e.stopPropagation(); toggle(name); });
+            pill.append(x);
+            area.append(pill);
+        }
+        if (count === 0) {
+            const hint = document.createElement('span');
+            hint.className = 'pill-hint';
+            hint.textContent = 'Click to assign topics';
+            area.append(hint);
+        }
+
+        list.replaceChildren();
+        for (const name of allTopics) {
+            const s = stateOf(name);
+            const item = document.createElement('div');
+            item.className = 'topic-item' + (s !== 'none' ? ' ' + s : '');
+            item.textContent = name;
+            item.title = defs[name] || '';
+            item.addEventListener('click', () => toggle(name));
+            list.append(item);
+        }
+
+        const isOpen = !!openState[boxId];
+        picker.classList.toggle('show', isOpen);
+        area.classList.toggle('expanded', isOpen);
+    }
+
+    function toggle(name) {
+        if (assigned.has(name)) assigned.delete(name); else assigned.add(name);
+        render();
+        setStateValue('selected', allTopics.filter((t) => assigned.has(t)));
+    }
+
+    area.onclick = () => {
+        openState[boxId] = !openState[boxId];
+        render();
+    };
+
+    render();
+}
+"""
+
+_topic_box = st.components.v2.component(
+    "gao_topic_box", html=_HTML, css=_CSS, js=_JS
+)
+
+
+def topic_box(all_topics, original, assigned, definitions, key):
+    """Render the pill box. Returns the list of currently selected topics."""
+    state = st.session_state.get(key)
+    current = None
+    if state is not None:
+        try:
+            current = state["selected"]
+        except (KeyError, TypeError):
+            current = getattr(state, "selected", None)
+    if current is None:
+        current = list(assigned)
+
+    result = _topic_box(
+        key=key,
+        data={
+            "topics": list(all_topics),
+            "original": list(original),
+            "assigned": list(current),
+            "definitions": definitions,
+            "box_id": key,
+        },
+        default={"selected": list(current)},
+        on_selected_change=lambda: None,
+    )
+    selected = getattr(result, "selected", None)
+    if selected is None:
+        selected = current
+    return [t for t in all_topics if t in set(selected)]
 
 # =============================================================================
 # SESSION STATE INITIALIZATION
@@ -809,50 +974,13 @@ else:
     original_topics = [t for t in pub['current_topics'] if t in ALL_TOPICS]
     current_assigned = [t for t in pub.get('assigned_topics', pub['current_topics']) if t in ALL_TOPICS]
 
-    selected_topics = st.multiselect(
-        "Select all applicable topics",
-        options=ALL_TOPICS,
-        default=current_assigned,
-        key=f"topics_{st.session_state.current_index}",
-        label_visibility="collapsed"
+    selected_topics = topic_box(
+        ALL_TOPICS,
+        original_topics,
+        current_assigned,
+        TOPIC_DEFINITIONS,
+        key=f"topicbox_{st.session_state.current_index}",
     )
-
-    # Color the pills in the box: original topics blue, added topics green
-    added_topics = [t for t in selected_topics if t not in original_topics]
-    removed_topics = [t for t in original_topics if t not in selected_topics]
-
-    def tag_selector(topic):
-        q = json.dumps(topic)
-        return (f'[data-testid="stMultiSelect"] span[data-tag][aria-label={q}], '
-                f'[data-testid="stMultiSelect"] span[data-baseweb="tag"]:has(span[title={q}])')
-
-    tag_css = (
-        '[data-testid="stMultiSelect"] span[data-tag], '
-        '[data-testid="stMultiSelect"] span[data-baseweb="tag"] '
-        '{ background: #e3f2fd !important; color: #1565c0 !important; border: 1px solid #1976d2 !important; }\n'
-    )
-    for t in added_topics:
-        tag_css += (tag_selector(t) +
-                    ' { background: #c8e6c9 !important; color: #2e7d32 !important; '
-                    'border: 1px solid #4CAF50 !important; font-weight: bold; }\n')
-    st.markdown(f'<style>{tag_css}</style>', unsafe_allow_html=True)
-
-    # Removed original topics, grayed out directly under the box
-    if removed_topics:
-        removed_html = '<div class="removed-row">'
-        for t in removed_topics:
-            removed_html += f'<span class="pill removed">{t}</span>'
-        removed_html += '</div>'
-        st.markdown(removed_html, unsafe_allow_html=True)
-
-    # Legend
-    st.markdown('''
-    <div class="legend">
-        <div class="legend-item"><div class="legend-dot unchanged"></div> Original</div>
-        <div class="legend-item"><div class="legend-dot added"></div> Added</div>
-        <div class="legend-item"><div class="legend-dot removed"></div> Removed</div>
-    </div>
-    ''', unsafe_allow_html=True)
 
     col1, col2, col3 = st.columns([1, 1, 1.5])
     
