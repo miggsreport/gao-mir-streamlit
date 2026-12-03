@@ -841,8 +841,8 @@ else:
     </div>
     ''', unsafe_allow_html=True)
 
-    # Expander with full topic list
-    with st.expander("📋 Click to edit topics", expanded=False):
+    # Expander with full topic list (hover for definitions)
+    with st.expander("Click to edit topics", expanded=False):
         # Create columns for topic checkboxes (3 columns)
         num_cols = 3
         cols = st.columns(num_cols)
@@ -851,61 +851,35 @@ else:
         selected_topics = []
         for i, topic in enumerate(ALL_TOPICS):
             col_idx = i // topics_per_col
-            state = get_topic_state(topic)
-
-            # Determine checkbox label based on state
-            if state == 'added':
-                label = f"🟢 {topic}"
-            elif state == 'removed':
-                label = f"⚪ {topic}"
-            elif state == 'unchanged':
-                label = f"🔵 {topic}"
-            else:
-                label = topic
 
             with cols[col_idx]:
                 is_checked = st.checkbox(
-                    label,
+                    topic,
                     value=(topic in assigned_set),
-                    key=f"topic_{st.session_state.current_index}_{topic}"
+                    key=f"topic_{st.session_state.current_index}_{topic}",
+                    help=TOPIC_DEFINITIONS.get(topic, "")
                 )
                 if is_checked:
                     selected_topics.append(topic)
 
-    notes = st.text_area(
-        "Notes (optional)",
-        value=pub.get('notes', ''),
-        height=60,
-        placeholder="Add comments or questions..."
-    )
-    
     col1, col2, col3 = st.columns([1, 1, 1.5])
     
     with col1:
         if st.button("⬅ Previous", disabled=st.session_state.current_index == 0, use_container_width=True):
-            # Save current publication's changes
             st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            st.session_state.publications[st.session_state.current_index]['notes'] = notes
-            # Move to previous
             st.session_state.current_index = max(0, st.session_state.current_index - 1)
             st.rerun()
-    
+
     with col2:
         if st.button("No Changes →", use_container_width=True):
-            # Save current publication's state (even if "no changes", user might have edited)
             st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            st.session_state.publications[st.session_state.current_index]['notes'] = notes
-            # Move to next if not at end
             if st.session_state.current_index < len(st.session_state.publications) - 1:
                 st.session_state.current_index += 1
             st.rerun()
-    
+
     with col3:
-        if st.button("✓ Save & Next", type="primary", use_container_width=True):
-            # Save current publication's changes
+        if st.button("Save & Next", type="primary", use_container_width=True):
             st.session_state.publications[st.session_state.current_index]['assigned_topics'] = selected_topics
-            st.session_state.publications[st.session_state.current_index]['notes'] = notes
-            # Move to next if not at end
             if st.session_state.current_index < len(st.session_state.publications) - 1:
                 st.session_state.current_index += 1
             st.rerun()
