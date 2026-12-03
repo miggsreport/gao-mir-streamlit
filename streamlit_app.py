@@ -729,16 +729,81 @@ else:
     st.markdown('</div>', unsafe_allow_html=True)
     
     st.markdown('<p class="section-header">Select Topics</p>', unsafe_allow_html=True)
-    
+
+    # Get original and currently assigned topics
+    original_topics = set(pub['current_topics'])
     current_assigned = pub.get('assigned_topics', pub['current_topics'])
-    
-    selected_topics = st.multiselect(
-        "Select all applicable topics",
-        options=ALL_TOPICS,
-        default=current_assigned,
-        label_visibility="collapsed"
-    )
-    
+    assigned_set = set(current_assigned)
+
+    # Build pills HTML showing current state
+    def get_topic_state(topic_name):
+        is_original = topic_name in original_topics
+        is_assigned = topic_name in assigned_set
+        if is_assigned and not is_original:
+            return 'added'
+        if is_original and not is_assigned:
+            return 'removed'
+        if is_assigned and is_original:
+            return 'unchanged'
+        return 'none'
+
+    # Build pills for display (assigned + removed originals)
+    pill_topics = []
+    for topic in ALL_TOPICS:
+        state = get_topic_state(topic)
+        if state != 'none':
+            pill_topics.append({'name': topic, 'state': state})
+
+    if pill_topics:
+        pills_html = '<div class="pill-area">'
+        for p in pill_topics:
+            pills_html += f'<span class="pill {p["state"]}">{p["name"]}</span>'
+        pills_html += '</div>'
+    else:
+        pills_html = '<div class="pill-area"><span class="pill-hint">No topics assigned - expand below to select...</span></div>'
+
+    st.markdown(pills_html, unsafe_allow_html=True)
+
+    # Legend
+    st.markdown('''
+    <div class="legend">
+        <div class="legend-item"><div class="legend-dot unchanged"></div> Original</div>
+        <div class="legend-item"><div class="legend-dot added"></div> Added</div>
+        <div class="legend-item"><div class="legend-dot removed"></div> Removed</div>
+    </div>
+    ''', unsafe_allow_html=True)
+
+    # Expander with full topic list
+    with st.expander("📋 Click to edit topics", expanded=False):
+        # Create columns for topic checkboxes (3 columns)
+        num_cols = 3
+        cols = st.columns(num_cols)
+        topics_per_col = (len(ALL_TOPICS) + num_cols - 1) // num_cols
+
+        selected_topics = []
+        for i, topic in enumerate(ALL_TOPICS):
+            col_idx = i // topics_per_col
+            state = get_topic_state(topic)
+
+            # Determine checkbox label based on state
+            if state == 'added':
+                label = f"🟢 {topic}"
+            elif state == 'removed':
+                label = f"⚪ {topic}"
+            elif state == 'unchanged':
+                label = f"🔵 {topic}"
+            else:
+                label = topic
+
+            with cols[col_idx]:
+                is_checked = st.checkbox(
+                    label,
+                    value=(topic in assigned_set),
+                    key=f"topic_{st.session_state.current_index}_{topic}"
+                )
+                if is_checked:
+                    selected_topics.append(topic)
+
     notes = st.text_area(
         "Notes (optional)",
         value=pub.get('notes', ''),
