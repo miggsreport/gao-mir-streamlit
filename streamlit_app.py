@@ -800,39 +800,38 @@ else:
 
     # Get original topics (from the parsed document)
     original_topics = set(pub['current_topics'])
+    # Get currently assigned topics (saved state)
+    current_assigned = set(pub.get('assigned_topics', pub['current_topics']))
 
-    # Initialize session state for this publication's selections if needed
-    selection_key = f"selections_{st.session_state.current_index}"
-    if selection_key not in st.session_state:
-        st.session_state[selection_key] = set(pub.get('assigned_topics', pub['current_topics']))
-
-    # Topic checkboxes in 3 columns (always visible, no expander)
+    # Topic checkboxes in 3 columns (always visible)
     num_cols = 3
     cols = st.columns(num_cols)
     topics_per_col = (len(ALL_TOPICS) + num_cols - 1) // num_cols
 
     for i, topic in enumerate(ALL_TOPICS):
         col_idx = i // topics_per_col
+        checkbox_key = f"topic_{st.session_state.current_index}_{topic}"
         with cols[col_idx]:
-            is_checked = st.checkbox(
+            # Use on_change callback to force rerun for live pill updates
+            st.checkbox(
                 topic,
-                value=(topic in st.session_state[selection_key]),
-                key=f"topic_{st.session_state.current_index}_{topic}",
+                value=(topic in current_assigned),
+                key=checkbox_key,
                 help=TOPIC_DEFINITIONS.get(topic, "")
             )
-            # Update session state based on checkbox
-            if is_checked:
-                st.session_state[selection_key].add(topic)
-            else:
-                st.session_state[selection_key].discard(topic)
 
-    # Build selected_topics list from session state
-    selected_topics = [t for t in ALL_TOPICS if t in st.session_state[selection_key]]
+    # Build selected_topics by reading checkbox state from session_state keys
+    selected_topics = []
+    for topic in ALL_TOPICS:
+        checkbox_key = f"topic_{st.session_state.current_index}_{topic}"
+        if st.session_state.get(checkbox_key, False):
+            selected_topics.append(topic)
+    selected_set = set(selected_topics)
 
-    # Build pills showing current state (live from checkboxes)
+    # Build pills showing current state (live from checkbox values)
     def get_topic_state(topic_name):
         is_original = topic_name in original_topics
-        is_selected = topic_name in st.session_state[selection_key]
+        is_selected = topic_name in selected_set
         if is_selected and not is_original:
             return 'added'
         if is_original and not is_selected:
