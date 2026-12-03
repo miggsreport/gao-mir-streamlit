@@ -584,7 +584,42 @@ def save_and_move(step):
     if selection is None:
         selection = [t for t in pub.get('assigned_topics', pub['current_topics']) if t in ALL_TOPICS]
     pub['assigned_topics'] = [t for t in ALL_TOPICS if t in set(selection)]
-    st.session_state.current_index = min(max(0, idx + step), len(pubs) - 1)
+    new_index = min(max(0, idx + step), len(pubs))
+    if new_index == len(pubs):
+        # Finished the last publication: show the completion page and
+        # download the results automatically (once per finish).
+        st.session_state.auto_download_token = st.session_state.get('auto_download_token_count', 0) + 1
+        st.session_state.auto_download_token_count = st.session_state.auto_download_token
+    st.session_state.current_index = new_index
+
+
+def back_to_last_publication():
+    """Completion page callback: return to the last publication to review it again."""
+    st.session_state.current_index = len(st.session_state.publications) - 1
+
+
+# Starts a file download in the browser without a click (used when the review is finished).
+_auto_download = st.components.v2.component(
+    "gao_auto_download",
+    html="<div></div>",
+    js="""
+const started = (window.__gaoAutoDownloads = window.__gaoAutoDownloads || new Set());
+export default function (component) {
+    const { data } = component;
+    if (!data || started.has(data.token)) return;
+    started.add(data.token);
+    const bytes = Uint8Array.from(atob(data.b64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: data.mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = data.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+""",
+)
 
 
 TOPIC_BOX_KEY = "topicbox"
@@ -630,11 +665,28 @@ if 'restore_message' not in st.session_state:
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
+def _topic_match_key(name):
+    """Comparison key: ignores capitalization, spacing, and '&' vs 'and'."""
+    name = name.lower().replace('&', ' and ')
+    return ' '.join(name.split())
+
+
 def normalize_topic_name(topic):
-    """Normalize topic name from markdown to official GAO format."""
+    """Normalize topic name from markdown to official GAO format.
+    Exact names are mapped first; otherwise the name is matched ignoring
+    capitalization and '&' vs 'and' (e.g. 'GAO MISSION AND OPERATIONS')."""
     if not topic:
         return topic
-    return TOPIC_MAP.get(topic, topic)
+    if topic in TOPIC_MAP:
+        return TOPIC_MAP[topic]
+    key = _topic_match_key(topic)
+    for name in ALL_TOPICS:
+        if _topic_match_key(name) == key:
+            return name
+    for raw, official in TOPIC_MAP.items():
+        if _topic_match_key(raw) == key:
+            return official
+    return topic
 
 def parse_markdown(content):
     """Parse markdown content and extract publications."""
@@ -813,19 +865,22 @@ from xml.sax.saxutils import escape as _xml_escape
 import xml.etree.ElementTree as _ET
 
 PROGRESS_COLUMNS = ['gao_number', 'title', 'date', 'original_topics',
-                    'assigned_topics', 'notes', 'reviewed']
+                    'topics_added', 'topics_removed', 'notes', 'reviewed']
 
 
 def progress_dataframe(publications, current_index, all_reviewed=False):
     """Table of the current work. 'reviewed' marks publications already passed."""
     rows = []
     for i, pub in enumerate(publications):
+        original = list(pub['current_topics'])
+        assigned = list(pub.get('assigned_topics', pub['current_topics']))
         rows.append({
             'gao_number': pub['gao_number'],
             'title': pub['title'],
             'date': pub['date'],
-            'original_topics': ' | '.join(pub['current_topics']),
-            'assigned_topics': ' | '.join(pub.get('assigned_topics', pub['current_topics'])),
+            'original_topics': ' | '.join(original),
+            'topics_added': ' | '.join(t for t in assigned if t not in original),
+            'topics_removed': ' | '.join(t for t in original if t not in assigned),
             'notes': pub.get('notes', ''),
             'reviewed': 'Y' if (all_reviewed or i < current_index) else '',
         })
@@ -979,7 +1034,7 @@ def restore_publications(df):
         return '' if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
 
     def split_topics(v):
-        return [t.strip() for t in text(v).split('|') if t.strip()]
+        return [normalize_topic_name(t.strip()) for t in text(v).split('|') if t.strip()]
 
     required = {'gao_number', 'title', 'original_topics'}
     missing = required - set(df.columns)
@@ -987,11 +1042,18 @@ def restore_publications(df):
         raise ValueError("missing column(s): " + ", ".join(sorted(missing)))
 
     has_reviewed = 'reviewed' in df.columns
-    has_assigned = 'assigned_topics' in df.columns
+    has_changes_cols = 'topics_added' in df.columns or 'topics_removed' in df.columns
+    has_assigned = 'assigned_topics' in df.columns  # older format
     pubs, resume_index = [], 0
     for i, row in enumerate(df.to_dict('records')):
         original = split_topics(row.get('original_topics'))
-        if has_assigned:
+        if has_changes_cols:
+            # current format: original topics, plus added, minus removed
+            removed = set(split_topics(row.get('topics_removed')))
+            added = split_topics(row.get('topics_added'))
+            assigned = [t for t in original if t not in removed]
+            assigned += [t for t in added if t not in assigned]
+        elif has_assigned:
             assigned = split_topics(row.get('assigned_topics')) or original.copy()
         else:
             assigned = original + [text(row[c]) for c in df.columns
@@ -1056,8 +1118,9 @@ with st.sidebar:
 
         progress_df = progress_dataframe(st.session_state.publications,
                                          st.session_state.current_index)
-        progress_name = (f"progress_{st.session_state.current_index + 1}"
-                         f"_of_{len(st.session_state.publications)}")
+        total_pubs = len(st.session_state.publications)
+        progress_name = (f"progress_{min(st.session_state.current_index + 1, total_pubs)}"
+                         f"_of_{total_pubs}")
 
         st.download_button(
             "Download Progress (.csv)",
@@ -1154,16 +1217,44 @@ if st.session_state.publications is None:
     """)
 
 elif st.session_state.current_index >= len(st.session_state.publications):
-    st.success(f"✓ Review Complete! {len(st.session_state.publications)} publications reviewed.")
-    
-    st.markdown('<p class="section-header">Download Results</p>', unsafe_allow_html=True)
-    
+    total = len(st.session_state.publications)
     df = progress_dataframe(st.session_state.publications,
                             st.session_state.current_index, all_reviewed=True)
+    xlsx_bytes = dataframe_to_xlsx(df)
+    results_xlsx = "publications_reviewed.xlsx"
 
-    col1, col1b, col2, col3 = st.columns(4)
+    # Download the results automatically, once, right after the last Save & Next
+    token = st.session_state.pop('auto_download_token', None)
+    if token:
+        import base64
+        _auto_download(
+            key=f"auto_download_{token}",
+            data={
+                "token": token,
+                "filename": results_xlsx,
+                "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "b64": base64.b64encode(xlsx_bytes).decode("ascii"),
+            },
+        )
 
+    st.success(
+        f"Review complete. All {total} publications are saved.\n\n"
+        f"Your results were downloaded automatically as **{results_xlsx}**. "
+        "If the download did not start, use the buttons below."
+    )
+
+    st.markdown('<p class="section-header">Download Results</p>', unsafe_allow_html=True)
+
+    col1, col2, col3 = st.columns(3)
     with col1:
+        st.download_button(
+            "Download .xlsx",
+            xlsx_bytes,
+            results_xlsx,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True
+        )
+    with col2:
         st.download_button(
             "Download .csv",
             df.to_csv(index=False),
@@ -1171,17 +1262,7 @@ elif st.session_state.current_index >= len(st.session_state.publications):
             "text/csv",
             use_container_width=True
         )
-
-    with col1b:
-        st.download_button(
-            "Download .xlsx",
-            dataframe_to_xlsx(df),
-            "publications_reviewed.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True
-        )
-
-    with col2:
+    with col3:
         md_output = create_markdown_output(st.session_state.publications, ALL_TOPICS)
         st.download_button(
             "Download Markdown",
@@ -1190,8 +1271,12 @@ elif st.session_state.current_index >= len(st.session_state.publications):
             "text/markdown",
             use_container_width=True
         )
-    
-    with col3:
+
+    # Go back to review or change something; the results can be downloaded again after
+    col_back, col_new = st.columns(2)
+    with col_back:
+        st.button("⬅ Previous", use_container_width=True, on_click=back_to_last_publication)
+    with col_new:
         if st.button("Start New Review", use_container_width=True):
             st.session_state.publications = None
             st.session_state.current_index = 0
@@ -1199,21 +1284,19 @@ elif st.session_state.current_index >= len(st.session_state.publications):
             st.session_state.doc_file_id = None
             st.session_state.restore_file_id = None
             st.rerun()
-    
-    with st.expander("📊 View Changes"):
+
+    with st.expander("View Changes"):
         changes = []
         for pub in st.session_state.publications:
-            orig = set(pub['current_topics'])
-            assigned = set(pub.get('assigned_topics', pub['current_topics']))
-            
-            added = assigned - orig
-            removed = orig - assigned
-            
-            for topic in added:
-                changes.append(f"➕ ADDED: {pub['gao_number']} → {topic}")
-            for topic in removed:
-                changes.append(f"➖ REMOVED: {pub['gao_number']} from {topic}")
-        
+            orig = pub['current_topics']
+            assigned = pub.get('assigned_topics', pub['current_topics'])
+            for topic in assigned:
+                if topic not in orig:
+                    changes.append(f"Added: {pub['gao_number']} - {topic}")
+            for topic in orig:
+                if topic not in assigned:
+                    changes.append(f"Removed: {pub['gao_number']} - {topic}")
+
         if changes:
             st.write(f"**{len(changes)} changes:**")
             for change in changes:
